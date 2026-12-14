@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mocktails</title>
+<meta name="theme-color" content="#ffffff" id="tc">
+<link rel="manifest" id="mf">
+<link rel="icon" id="fav">
+<style>
+:root{--bg:#fafaf8;--fg:#1a1a18;--mut:#77776f;--line:#e4e4de;--card:#fff;--acc:#1f6f4a;--accfg:#fff;--danger:#b3261e}
+:root[data-theme=dark]{--bg:#121413;--fg:#ecece8;--mut:#92948c;--line:#2a2d2b;--card:#1a1d1b;--acc:#4cc38a;--accfg:#08140e;--danger:#f2877f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{padding:calc(env(safe-area-inset-top) + 12px) 16px 8px}
+h1{font-size:20px;margin:0 0 8px;font-weight:650;letter-spacing:-.2px}
+input,button,select{font:inherit;color:inherit}
+input[type=search],input[type=text],input[type=date]{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);outline:none}
+input:focus{border-color:var(--acc)}
+main{flex:1;overflow-y:auto;padding:0 16px 96px}
+.row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.row .n{flex:1;min-width:0}
+.row .t{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .s{font-size:13px;color:var(--mut)}
+.badge{min-width:44px;text-align:center;font-weight:650;font-variant-numeric:tabular-nums;padding:4px 8px;border-radius:8px;border:1px solid var(--line)}
+.rank{width:22px;color:var(--mut);font-variant-numeric:tabular-nums;text-align:right}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--mut);margin:20px 0 0;font-weight:600}
+.empty{color:var(--mut);text-align:center;padding:48px 0}
+nav{display:flex;border-top:1px solid var(--line);background:var(--bg);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:0;padding:14px 0;color:var(--mut);font-weight:550}
+nav button.on{color:var(--acc);box-shadow:inset 0 2px 0 var(--acc)}
+.fab{position:fixed;right:18px;bottom:calc(env(safe-area-inset-bottom) + 70px);width:56px;height:56px;border-radius:18px;border:0;background:var(--acc);color:var(--accfg);font-size:30px;line-height:1;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.btn{display:block;width:100%;padding:13px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-weight:550;margin-top:10px;text-align:center}
+.btn.p{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.btn.d{color:var(--danger)}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;z-index:5}
+.ov.on{display:flex}
+.sheet{background:var(--bg);width:100%;max-height:92%;overflow-y:auto;border-radius:18px 18px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px)}
+.sheet h3{margin:0 0 12px;font-size:18px}
+label{display:block;font-size:13px;color:var(--mut);margin:14px 0 6px}
+.rate{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.rate button{padding:12px 0;border-radius:10px;border:1px solid var(--line);background:var(--card);font-weight:600}
+.rate button.on{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.log{display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.set{padding:14px 0;border-bottom:1px solid var(--line)}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 130px);transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 14px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Mocktails</h1>
+  <input type="search" id="q" placeholder="Suchen …" autocomplete="off">
+</header>
+<main id="main"></main>
+<button class="fab" id="fab" aria-label="Hinzufügen">+</button>
+<nav>
+  <button data-tab="list" class="on">Liste</button>
+  <button data-tab="top">Top</button>
+  <button data-tab="set">Einstellungen</button>
+</nav>
+<div class="ov" id="ov"><div class="sheet" id="sheet"></div></div>
+<div class="toast" id="toast"></div>
+<input type="file" id="file" accept="application/json" hidden>
+<datalist id="names"></datalist>
+
+<script>
+'use strict';
+const KEY = 'mocktails-v1';
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset()*6e4).toISOString().slice(0,10); };
+const fmt = d => new Date(d + 'T00:00:00').toLocaleDateString('de-DE', {day:'2-digit', month:'2-digit', year:'numeric'});
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const avg = m => m.log.reduce((a, l) => a + l.r, 0) / m.log.length;
+const last = m => m.log.reduce((a, l) => l.d > a ? l.d : a, '');
+const f1 = n => n.toFixed(1).replace('.', ',');
+
+let S = load();
+let tab = 'list';
+
+function load() {
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && Array.isArray(s.items)) return s; } catch (e) {}
+  return { v: 1, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', items: [] };
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Speichern fehlgeschlagen!'); } }
+function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2200); }
+
+function applyTheme() {
+  document.documentElement.dataset.theme = S.theme;
+  $('#tc').content = S.theme === 'dark' ? '#121413' : '#fafaf8';
+}
+
+/* ---------- Render ---------- */
+function row(m, rank, stat) {
+  return `<div class="row" data-id="${m.id}">${rank ? `<div class="rank">${rank}</div>` : ''}
+    <div class="n"><div class="t">${esc(m.name)}</div>
+    <div class="s">${m.log.length}× · zuletzt ${fmt(last(m))}</div></div>
+    <div class="badge">${stat}</div></div>`;
+}
+function render() {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  $('#q').style.display = tab === 'list' ? '' : 'none';
+  $('#fab').style.display = tab === 'set' ? 'none' : '';
+  $('#title').textContent = { list: 'Mocktails', top: 'Top-Drinks', set: 'Einstellungen' }[tab];
+  $('#names').innerHTML = S.items.map(m => `<option value="${esc(m.name)}">`).join('');
+  const el = $('#main');
+  if (tab === 'list') {
+    const q = $('#q').value.trim().toLowerCase();
+    const items = S.items.filter(m => m.name.toLowerCase().includes(q))
+      .sort((a, b) => last(b).localeCompare(last(a)) || a.name.localeCompare(b.name));
+    el.innerHTML = items.length ? items.map(m => row(m, 0, f1(avg(m)))).join('')
+      : `<div class="empty">${S.items.length ? 'Keine Treffer.' : 'Noch keine Einträge.<br>Mit + den ersten Mocktail erfassen.'}</div>`;
+  } else if (tab === 'top') {
+    if (!S.items.length) { el.innerHTML = '<div class="empty">Noch keine Daten.</div>'; return; }
+    const best = [...S.items].sort((a, b) => avg(b) - avg(a) || b.log.length - a.log.length).slice(0, 10);
+    const most = [...S.items].filter(m => m.log.length > 1).sort((a, b) => b.log.length - a.log.length || avg(b) - avg(a)).slice(0, 10);
+    el.innerHTML = '<h2>Beste Bewertung (Ø)</h2>' + best.map((m, i) => row(m, i + 1, f1(avg(m)))).join('')
+      + '<h2>Am häufigsten getrunken</h2>'
+      + (most.length ? most.map((m, i) => row(m, i + 1, m.log.length + '×')).join('') : '<div class="s" style="padding:12px 0;color:var(--mut)">Noch kein Mocktail mehrfach getrunken.</div>');
+  } else {
+    const total = S.items.reduce((a, m) => a + m.log.length, 0);
+    el.innerHTML = `<div class="set"><b>${S.items.length}</b> Mocktails · <b>${total}</b> Einträge gesamt</div>
+      <div class="set"><button class="btn" id="theme" style="margin:0">Design: ${S.theme === 'dark' ? 'Dunkel' : 'Hell'} (wechseln)</button></div>
+      <div class="set"><button class="btn" id="exp" style="margin:0">Daten exportieren (JSON)</button>
+      <button class="btn" id="imp">Daten importieren (ersetzt alles)</button>
+      <div class="s" style="color:var(--mut);font-size:13px;margin-top:10px">Daten liegen nur lokal im Browser. Löschen der Browserdaten oder Deinstallation entfernt sie – regelmäßig exportieren.</div></div>`;
+    $('#theme').onclick = () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; save(); applyTheme(); render(); };
+    $('#exp').onclick = exportData;
+    $('#imp').onclick = () => $('#file').click();
+  }
+}
+
+/* ---------- Sheets ---------- */
+function openSheet(html) { $('#sheet').innerHTML = html; $('#ov').classList.add('on'); }
+function closeSheet() { $('#ov').classList.remove('on'); }
+
+function detail(id) {
+  const m = S.items.find(x => x.id === id); if (!m) return;
+  const log = m.log.map((l, i) => ({ ...l, i })).sort((a, b) => b.d.localeCompare(a.d));
+  openSheet(`<h3>${esc(m.name)}</h3>
+    <div class="s" style="color:var(--mut)">Ø ${f1(avg(m))} · ${m.log.length}× getrunken</div>
+    <div style="margin:12px 0 4px">${log.map(l => `<div class="log" data-i="${l.i}"><span>${fmt(l.d)}</span><b>${l.r}/10</b></div>`).join('')}</div>
+    <button class="btn p" id="again">Nochmal getrunken</button>
+    <button class="btn" id="close">Schließen</button>`);
+  $('#again').onclick = () => form({ name: m.name });
+  $('#close').onclick = closeSheet;
+  $('#sheet').querySelectorAll('.log').forEach(e => e.onclick = () => form({ id: m.id, i: +e.dataset.i }));
+}
+
+function form(o = {}) {
+  const m = o.id ? S.items.find(x => x.id === o.id) : null;
+  const e = m ? m.log[o.i] : null;
+  let rating = e ? e.r : 0;
+  openSheet(`<h3>${m ? 'Eintrag bearbeiten' : 'Mocktail erfassen'}</h3>
+    <label>Name</label><input type="text" id="fn" list="names" autocomplete="off" value="${esc(m ? m.name : o.name || '')}">
+    <label>Bewertung (1–10)</label>
+    <div class="rate">${[1,2,3,4,5,6,7,8,9,10].map(n => `<button data-r="${n}" class="${n === rating ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <label>Datum</label><input type="date" id="fd" value="${e ? e.d : today()}" max="${today()}">
+    <button class="btn p" id="ok">Speichern</button>
+    ${m ? '<button class="btn d" id="del">Eintrag löschen</button>' : ''}
+    <button class="btn" id="cancel">Abbrechen</button>`);
+  const sh = $('#sheet');
+  sh.querySelectorAll('.rate button').forEach(b => b.onclick = () => {
+    rating = +b.dataset.r;
+    sh.querySelectorAll('.rate button').forEach(x => x.classList.toggle('on', x === b));
+  });
+  $('#cancel').onclick = () => m ? detail(m.id) : closeSheet();
+  if (!m && !o.name) setTimeout(() => $('#fn').focus(), 50);
+  $('#ok').onclick = () => {
+    const name = $('#fn').value.trim().replace(/\s+/g, ' ');
+    const d = $('#fd').value || today();
+    if (!name) return toast('Name fehlt');
+    if (!rating) return toast('Bewertung wählen');
+    if (m) {
+      m.log[o.i] = { d, r: rating };
+      const dup = S.items.find(x => x !== m && x.name.toLowerCase() === name.toLowerCase());
+      if (dup) { dup.log.push(...m.log); S.items = S.items.filter(x => x !== m); save(); render(); return detail(dup.id); }
+      m.name = name;
+      save(); render(); return detail(m.id);
+    }
+    const ex = S.items.find(x => x.name.toLowerCase() === name.toLowerCase());
+    if (ex) { ex.log.push({ d, r: rating }); toast(`Nr. ${ex.log.length} für „${ex.name}“`); }
+    else S.items.push({ id: uid(), name, log: [{ d, r: rating }] });
+    save(); render(); closeSheet();
+  };
+  if ($('#del')) $('#del').onclick = () => {
+    if (!confirm('Eintrag löschen?')) return;
+    m.log.splice(o.i, 1);
+    if (!m.log.length) { S.items = S.items.filter(x => x !== m); save(); render(); return closeSheet(); }
+    save(); render(); detail(m.id);
+  };
+}
+
+/* ---------- Export / Import ---------- */
+function exportData() {
+  const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `mocktails-${today()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$('#file').onchange = async ev => {
+  const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!Array.isArray(d.items)) throw 0;
+    const items = d.items.filter(m => m && typeof m.name === 'string' && Array.isArray(m.log))
+      .map(m => ({ id: m.id || uid(), name: m.name, log: m.log.filter(l => l && l.d && l.r >= 1 && l.r <= 10).map(l => ({ d: l.d, r: +l.r })) }))
+      .filter(m => m.log.length);
+    if (!confirm(`${items.length} Mocktails importieren? Aktuelle Daten werden ersetzt.`)) return;
+    S.items = items; save(); render(); toast('Import erfolgreich');
+  } catch (e) { toast('Ungültige Datei'); }
+};
+
+/* ---------- Events ---------- */
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => { tab = b.dataset.tab; $('#main').scrollTop = 0; render(); });
+$('#fab').onclick = () => form();
+$('#q').oninput = render;
+$('#ov').onclick = e => { if (e.target.id === 'ov') closeSheet(); };
+$('#main').onclick = e => { const r = e.target.closest('.row'); if (r) detail(r.dataset.id); };
+
+/* ---------- Icon + Manifest (inline, kein Extra-File) ---------- */
+function icon(s) {
+  const c = document.createElement('canvas'); c.width = c.height = s;
+  const g = c.getContext('2d'), u = s / 100;
+  g.fillStyle = '#1f6f4a'; g.fillRect(0, 0, s, s);          // Vollflächig -> maskable-tauglich
+  g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = 4 * u; g.lineCap = g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(30 * u, 32 * u); g.lineTo(70 * u, 32 * u); g.lineTo(50 * u, 56 * u); g.closePath(); g.stroke();
+  g.beginPath(); g.moveTo(50 * u, 56 * u); g.lineTo(50 * u, 72 * u); g.moveTo(38 * u, 72 * u); g.lineTo(62 * u, 72 * u); g.stroke();
+  g.beginPath(); g.arc(66 * u, 30 * u, 7 * u, 0, 7); g.fill();  // Garnitur
+  return c.toDataURL('image/png');
+}
+(function () {
+  const base = location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '');
+  const i192 = icon(192), i512 = icon(512);
+  const mf = { name: 'Mocktail-Tracker', short_name: 'Mocktails', lang: 'de', display: 'standalone',
+    start_url: base, scope: base, background_color: '#fafaf8', theme_color: '#1f6f4a',
+    icons: [{ src: i192, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+            { src: i512, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }] };
+  $('#mf').href = 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(mf));
+  $('#fav').href = i192;
+})();
+
+/* ---------- Start ---------- */
+applyTheme(); render();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
