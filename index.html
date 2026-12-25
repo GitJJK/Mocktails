@@ -45,19 +45,30 @@ label{display:block;font-size:13px;color:var(--mut);margin:14px 0 6px}
 .log{display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--line);cursor:pointer}
 .set{padding:14px 0;border-bottom:1px solid var(--line)}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 130px);transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 14px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9}
-.toast.on{opacity:1}
+.toast.on{opacity:1;pointer-events:auto}
+.toast{display:flex;gap:14px;align-items:center;white-space:nowrap}
+.toast button{background:none;border:0;color:inherit;font-weight:700;text-decoration:underline;padding:4px}
+.mini{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 10px;min-width:40px;font-weight:600}
+.sort{width:100%;margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.warn{margin-top:8px}
 </style>
 </head>
 <body>
 <header>
   <h1 id="title">Mocktails</h1>
   <input type="search" id="q" placeholder="Suchen …" autocomplete="off">
+  <select class="sort" id="sort">
+    <option value="date">Sortierung: Datum</option><option value="rating">Sortierung: Bewertung</option>
+    <option value="name">Sortierung: Name</option><option value="count">Sortierung: Anzahl</option>
+  </select>
+  <button class="btn warn" id="allow" hidden>Backup-Datei wieder erlauben</button>
 </header>
 <main id="main"></main>
 <button class="fab" id="fab" aria-label="Hinzufügen">+</button>
 <nav>
   <button data-tab="list" class="on">Liste</button>
   <button data-tab="top">Top</button>
+  <button data-tab="want">Wunschliste</button>
   <button data-tab="set">Einstellungen</button>
 </nav>
 <div class="ov" id="ov"><div class="sheet" id="sheet"></div></div>
@@ -77,15 +88,26 @@ const avg = m => m.log.reduce((a, l) => a + l.r, 0) / m.log.length;
 const last = m => m.log.reduce((a, l) => l.d > a ? l.d : a, '');
 const f1 = n => n.toFixed(1).replace('.', ',');
 
-let S = load();
+let S = norm(load());
+function norm(s) { s.want = Array.isArray(s.want) ? s.want : []; s.sort = s.sort || 'date'; return s; }
 let tab = 'list';
 
 function load() {
   try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && Array.isArray(s.items)) return s; } catch (e) {}
   return { v: 1, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', items: [] };
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Speichern fehlgeschlagen!'); } }
-function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2200); }
+function persist() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Speichern fehlgeschlagen!'); } }
+function save() { persist(); writeBackup(); }
+function toast(t, undo) {
+  const e = $('#toast'); e.textContent = t;
+  if (undo) { const b = document.createElement('button'); b.textContent = 'Rückgängig'; b.onclick = () => { e.classList.remove('on'); undo(); }; e.appendChild(b); }
+  e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), undo ? 6000 : 2200);
+}
+/* Momentaufnahme vor einer Änderung; liefert die Undo-Funktion */
+function snapshot() {
+  const snap = JSON.stringify({ items: S.items, want: S.want });
+  return () => { Object.assign(S, JSON.parse(snap)); save(); render(); if (stack.length) stack[stack.length - 1](); };
+}
 
 function applyTheme() {
   document.documentElement.dataset.theme = S.theme;
@@ -97,21 +119,40 @@ function row(m, rank, stat) {
   return `<div class="row" data-id="${m.id}">${rank ? `<div class="rank">${rank}</div>` : ''}
     <div class="n"><div class="t">${esc(m.name)}</div>
     <div class="s">${m.log.length}× · zuletzt ${fmt(last(m))}</div></div>
-    <div class="badge">${stat}</div></div>`;
+    <div class="badge">${stat}</div>${tab === 'list' ? `<button class="mini" data-again="${m.id}" aria-label="Nochmal getrunken">+1</button>` : ''}</div>`;
+}
+const lastLog = m => m.log.reduce((a, l) => l.d >= a.d ? l : a);
+const SORT = {
+  date: (a, b) => last(b).localeCompare(last(a)),
+  rating: (a, b) => avg(b) - avg(a),
+  name: () => 0,
+  count: (a, b) => b.log.length - a.log.length
+};
+function again(id) {
+  const m = S.items.find(x => x.id === id); if (!m) return;
+  const undo = snapshot(), r = lastLog(m).r;
+  m.log.push({ d: today(), r }); save(); render();
+  toast(`+1 mit ${r}/10`, undo);
 }
 function render() {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $('#q').style.display = tab === 'list' ? '' : 'none';
+  $('#sort').style.display = tab === 'list' ? '' : 'none';
+  $('#sort').value = S.sort;
   $('#fab').style.display = tab === 'set' ? 'none' : '';
-  $('#title').textContent = { list: 'Mocktails', top: 'Top-Drinks', set: 'Einstellungen' }[tab];
+  $('#title').textContent = { list: 'Mocktails', top: 'Top-Drinks', want: 'Wunschliste', set: 'Einstellungen' }[tab];
   $('#names').innerHTML = S.items.map(m => `<option value="${esc(m.name)}">`).join('');
   const el = $('#main');
   if (tab === 'list') {
     const q = $('#q').value.trim().toLowerCase();
     const items = S.items.filter(m => m.name.toLowerCase().includes(q))
-      .sort((a, b) => last(b).localeCompare(last(a)) || a.name.localeCompare(b.name));
+      .sort((a, b) => SORT[S.sort](a, b) || a.name.localeCompare(b.name, 'de'));
     el.innerHTML = items.length ? items.map(m => row(m, 0, f1(avg(m)))).join('')
       : `<div class="empty">${S.items.length ? 'Keine Treffer.' : 'Noch keine Einträge.<br>Mit + den ersten Mocktail erfassen.'}</div>`;
+  } else if (tab === 'want') {
+    el.innerHTML = S.want.length ? S.want.map(w => `<div class="row"><div class="n"><div class="t">${esc(w.name)}</div></div>
+      <button class="mini" data-tried="${esc(w.id)}">Probiert</button><button class="mini" data-unwant="${esc(w.id)}" aria-label="Entfernen">×</button></div>`).join('')
+      : '<div class="empty">Noch nichts vorgemerkt.<br>Mit + hinzufügen.</div>';
   } else if (tab === 'top') {
     if (!S.items.length) { el.innerHTML = '<div class="empty">Noch keine Daten.</div>'; return; }
     const best = [...S.items].sort((a, b) => avg(b) - avg(a) || b.log.length - a.log.length).slice(0, 10);
@@ -123,37 +164,52 @@ function render() {
     const total = S.items.reduce((a, m) => a + m.log.length, 0);
     el.innerHTML = `<div class="set"><b>${S.items.length}</b> Mocktails · <b>${total}</b> Einträge gesamt</div>
       <div class="set"><button class="btn" id="theme" style="margin:0">Design: ${S.theme === 'dark' ? 'Dunkel' : 'Hell'} (wechseln)</button></div>
+      <div class="set">${backupHtml()}</div>
       <div class="set"><button class="btn" id="exp" style="margin:0">Daten exportieren (JSON)</button>
       <button class="btn" id="imp">Daten importieren (ersetzt alles)</button>
       <div class="s" style="color:var(--mut);font-size:13px;margin-top:10px">Daten liegen nur lokal im Browser. Löschen der Browserdaten oder Deinstallation entfernt sie – regelmäßig exportieren.</div></div>`;
     $('#theme').onclick = () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; save(); applyTheme(); render(); };
     $('#exp').onclick = exportData;
     $('#imp').onclick = () => $('#file').click();
+    if ($('#bknew')) { $('#bknew').onclick = newBackup; $('#bkopen').onclick = openBackup; }
   }
 }
 
-/* ---------- Sheets ---------- */
-function openSheet(html) { $('#sheet').innerHTML = html; $('#ov').classList.add('on'); }
-function closeSheet() { $('#ov').classList.remove('on'); }
+/* ---------- Sheets (ein History-Eintrag pro Ebene) ---------- */
+const stack = [];
+history.replaceState({ n: 0 }, '');
+function openSheet(view) { stack.push(view); history.pushState({ n: stack.length }, ''); view(); }
+function show(html) { $('#sheet').innerHTML = html; $('#ov').classList.add('on'); }
+function back() { history.back(); }
+function closeAll() { if (stack.length) history.go(-stack.length); }
+addEventListener('popstate', e => {
+  const n = (e.state && e.state.n) || 0;
+  if (n > stack.length) return history.go(-n);
+  stack.length = n;
+  if (n) stack[n - 1](); else $('#ov').classList.remove('on');
+});
 
-function detail(id) {
-  const m = S.items.find(x => x.id === id); if (!m) return;
+function detail(id) { openSheet(() => showDetail(id)); }
+function showDetail(id) {
+  const m = S.items.find(x => x.id === id); if (!m) return closeAll();
   const log = m.log.map((l, i) => ({ ...l, i })).sort((a, b) => b.d.localeCompare(a.d));
-  openSheet(`<h3>${esc(m.name)}</h3>
+  show(`<h3>${esc(m.name)}</h3>
     <div class="s" style="color:var(--mut)">Ø ${f1(avg(m))} · ${m.log.length}× getrunken</div>
     <div style="margin:12px 0 4px">${log.map(l => `<div class="log" data-i="${l.i}"><span>${fmt(l.d)}</span><b>${l.r}/10</b></div>`).join('')}</div>
     <button class="btn p" id="again">Nochmal getrunken</button>
     <button class="btn" id="close">Schließen</button>`);
   $('#again').onclick = () => form({ name: m.name });
-  $('#close').onclick = closeSheet;
+  $('#close').onclick = back;
   $('#sheet').querySelectorAll('.log').forEach(e => e.onclick = () => form({ id: m.id, i: +e.dataset.i }));
 }
 
-function form(o = {}) {
+function form(o = {}) { openSheet(() => showForm(o)); }
+function showForm(o) {
   const m = o.id ? S.items.find(x => x.id === o.id) : null;
   const e = m ? m.log[o.i] : null;
+  if (o.id && !e) return back();
   let rating = e ? e.r : 0;
-  openSheet(`<h3>${m ? 'Eintrag bearbeiten' : 'Mocktail erfassen'}</h3>
+  show(`<h3>${m ? 'Eintrag bearbeiten' : 'Mocktail erfassen'}</h3>
     <label>Name</label><input type="text" id="fn" list="names" autocomplete="off" value="${esc(m ? m.name : o.name || '')}">
     <label>Bewertung (1–10)</label>
     <div class="rate">${[1,2,3,4,5,6,7,8,9,10].map(n => `<button data-r="${n}" class="${n === rating ? 'on' : ''}">${n}</button>`).join('')}</div>
@@ -166,32 +222,113 @@ function form(o = {}) {
     rating = +b.dataset.r;
     sh.querySelectorAll('.rate button').forEach(x => x.classList.toggle('on', x === b));
   });
-  $('#cancel').onclick = () => m ? detail(m.id) : closeSheet();
-  if (!m && !o.name) setTimeout(() => $('#fn').focus(), 50);
+  $('#cancel').onclick = back;
+  if (!m && !o.name) setTimeout(() => $('#fn') && $('#fn').focus(), 50);
   $('#ok').onclick = () => {
     const name = $('#fn').value.trim().replace(/\s+/g, ' ');
     const d = $('#fd').value || today();
     if (!name) return toast('Name fehlt');
     if (!rating) return toast('Bewertung wählen');
+    const same = x => x.name.toLowerCase() === name.toLowerCase();
     if (m) {
       m.log[o.i] = { d, r: rating };
-      const dup = S.items.find(x => x !== m && x.name.toLowerCase() === name.toLowerCase());
-      if (dup) { dup.log.push(...m.log); S.items = S.items.filter(x => x !== m); save(); render(); return detail(dup.id); }
-      m.name = name;
-      save(); render(); return detail(m.id);
+      const dup = S.items.find(x => x !== m && same(x));
+      if (dup) { dup.log.push(...m.log); S.items = S.items.filter(x => x !== m); stack[0] = () => showDetail(dup.id); }
+      else m.name = name;
+    } else {
+      const ex = S.items.find(same);
+      if (ex) { ex.log.push({ d, r: rating }); toast(`Nr. ${ex.log.length} für „${ex.name}“`); }
+      else S.items.push({ id: uid(), name, log: [{ d, r: rating }] });
+      S.want = S.want.filter(w => !same(w));
     }
-    const ex = S.items.find(x => x.name.toLowerCase() === name.toLowerCase());
-    if (ex) { ex.log.push({ d, r: rating }); toast(`Nr. ${ex.log.length} für „${ex.name}“`); }
-    else S.items.push({ id: uid(), name, log: [{ d, r: rating }] });
-    save(); render(); closeSheet();
+    save(); render(); back();
   };
   if ($('#del')) $('#del').onclick = () => {
-    if (!confirm('Eintrag löschen?')) return;
+    const undo = snapshot();
     m.log.splice(o.i, 1);
-    if (!m.log.length) { S.items = S.items.filter(x => x !== m); save(); render(); return closeSheet(); }
-    save(); render(); detail(m.id);
+    if (!m.log.length) S.items = S.items.filter(x => x !== m);
+    save(); render();
+    if (m.log.length) back(); else closeAll();
+    toast('Eintrag gelöscht', undo);
   };
 }
+
+function wantForm() {
+  openSheet(() => {
+    show(`<h3>Will ich probieren</h3><label>Name</label><input type="text" id="wn" autocomplete="off">
+      <button class="btn p" id="ok">Vormerken</button><button class="btn" id="cancel">Abbrechen</button>`);
+    setTimeout(() => $('#wn') && $('#wn').focus(), 50);
+    $('#cancel').onclick = back;
+    $('#ok').onclick = () => {
+      const name = $('#wn').value.trim().replace(/\s+/g, ' ');
+      if (!name) return toast('Name fehlt');
+      if (S.want.some(w => w.name.toLowerCase() === name.toLowerCase())) return toast('Schon vorgemerkt');
+      S.want.push({ id: uid(), name }); save(); render(); back();
+    };
+  });
+}
+
+/* ---------- Backup-Datei auf dem Gerät ---------- */
+const HAS_FS = 'showSaveFilePicker' in window && 'showOpenFilePicker' in window;
+const PICK = { types: [{ description: 'JSON', accept: { 'application/json': ['.json'] } }] };
+let fh = null, chain = Promise.resolve();
+function idb(mode, fn) {
+  return new Promise((ok, fail) => {
+    const o = indexedDB.open(KEY, 1);
+    o.onupgradeneeded = () => o.result.createObjectStore('h');
+    o.onerror = () => fail(o.error);
+    o.onsuccess = () => {
+      const db = o.result, tx = db.transaction('h', mode), rq = fn(tx.objectStore('h'));
+      tx.oncomplete = () => { db.close(); ok(rq.result); };
+      tx.onerror = () => { db.close(); fail(tx.error); };
+    };
+  });
+}
+const empty = () => !S.items.length && !S.want.length;
+function writeBackup() {
+  chain = chain.then(async () => {
+    if (!fh || empty()) return;          // leerer Stand überschreibt nie ein Backup
+    try {
+      if (fh.queryPermission && await fh.queryPermission({ mode: 'readwrite' }) !== 'granted') { $('#allow').hidden = false; return; }
+      const w = await fh.createWritable();
+      await w.write(JSON.stringify(S, null, 2)); await w.close();
+      $('#allow').hidden = true;
+      localStorage.setItem(KEY + '-bk', new Date().toISOString());
+      if (tab === 'set') render();
+    } catch (e) { $('#allow').hidden = false; }
+  });
+}
+function backupHtml() {
+  if (!HAS_FS) return '<div style="color:var(--mut);font-size:13px">Dieser Browser unterstützt keine Backup-Datei. Bitte den Export nutzen.</div>';
+  const t = localStorage.getItem(KEY + '-bk');
+  return `<b>Backup-Datei</b><div style="color:var(--mut);font-size:13px">${fh ? esc(fh.name) + (t ? ' · zuletzt ' + new Date(t).toLocaleString('de-DE') : ' · noch nicht geschrieben') : 'Nicht eingerichtet'}</div>
+    <button class="btn" id="bknew">Neue Backup-Datei anlegen</button>
+    <button class="btn" id="bkopen">Vorhandene öffnen (wiederherstellen)</button>`;
+}
+async function setHandle(h) {
+  fh = h; localStorage.removeItem(KEY + '-bk');
+  try { await idb('readwrite', s => s.put(h, 'file')); } catch (e) { toast('Datei nur bis zum Neustart gemerkt'); }
+  save(); render();
+}
+async function newBackup() {
+  if (empty()) return toast('Erst einen Eintrag anlegen');
+  try { await setHandle(await showSaveFilePicker({ ...PICK, suggestedName: 'mocktails-backup.json' })); } catch (e) {}
+}
+async function openBackup() {
+  try {
+    const [h] = await showOpenFilePicker(PICK);
+    const d = parseData(await (await h.getFile()).text());
+    if (!d) return toast('Ungültige Datei');
+    if (!confirm(`„${h.name}“ laden (${d.items.length} Mocktails)? Aktuelle Daten werden ersetzt.`)) return;
+    Object.assign(S, d); persist(); render();
+    if (h.requestPermission) { try { await h.requestPermission({ mode: 'readwrite' }); } catch (e) {} }
+    await setHandle(h);
+  } catch (e) {}
+}
+$('#allow').onclick = async () => {
+  try { if (await fh.requestPermission({ mode: 'readwrite' }) === 'granted') { $('#allow').hidden = true; writeBackup(); } } catch (e) {}
+};
+if (HAS_FS) idb('readonly', s => s.get('file')).then(h => { if (h) { fh = h; writeBackup(); render(); } }).catch(() => {});
 
 /* ---------- Export / Import ---------- */
 function exportData() {
@@ -202,25 +339,38 @@ function exportData() {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-$('#file').onchange = async ev => {
-  const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+function parseData(text) {
   try {
-    const d = JSON.parse(await f.text());
-    if (!Array.isArray(d.items)) throw 0;
+    const d = JSON.parse(text);
+    if (!Array.isArray(d.items)) return null;
     const items = d.items.filter(m => m && typeof m.name === 'string' && Array.isArray(m.log))
       .map(m => ({ id: m.id || uid(), name: m.name, log: m.log.filter(l => l && l.d && l.r >= 1 && l.r <= 10).map(l => ({ d: l.d, r: +l.r })) }))
       .filter(m => m.log.length);
-    if (!confirm(`${items.length} Mocktails importieren? Aktuelle Daten werden ersetzt.`)) return;
-    S.items = items; save(); render(); toast('Import erfolgreich');
-  } catch (e) { toast('Ungültige Datei'); }
+    const want = (Array.isArray(d.want) ? d.want : []).filter(w => w && typeof w.name === 'string').map(w => ({ id: w.id || uid(), name: w.name }));
+    return { items, want };
+  } catch (e) { return null; }
+}
+$('#file').onchange = async ev => {
+  const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+  const d = parseData(await f.text());
+  if (!d) return toast('Ungültige Datei');
+  if (!confirm(`${d.items.length} Mocktails importieren? Aktuelle Daten werden ersetzt.`)) return;
+  Object.assign(S, d); save(); render(); toast('Import erfolgreich');
 };
 
 /* ---------- Events ---------- */
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { tab = b.dataset.tab; $('#main').scrollTop = 0; render(); });
-$('#fab').onclick = () => form();
+$('#fab').onclick = () => tab === 'want' ? wantForm() : form();
+$('#sort').onchange = e => { S.sort = e.target.value; save(); render(); };
 $('#q').oninput = render;
-$('#ov').onclick = e => { if (e.target.id === 'ov') closeSheet(); };
-$('#main').onclick = e => { const r = e.target.closest('.row'); if (r) detail(r.dataset.id); };
+$('#ov').onclick = e => { if (e.target.id === 'ov') back(); };
+$('#main').onclick = e => {
+  const d = (e.target.closest('button') || {}).dataset || {};
+  if (d.again) return again(d.again);
+  if (d.tried) { const w = S.want.find(x => x.id === d.tried); return w && form({ name: w.name }); }
+  if (d.unwant) { const undo = snapshot(); S.want = S.want.filter(x => x.id !== d.unwant); save(); render(); return toast('Entfernt', undo); }
+  const r = e.target.closest('.row'); if (r && r.dataset.id) detail(r.dataset.id);
+};
 
 /* ---------- Icon + Manifest (inline, kein Extra-File) ---------- */
 function icon(s) {
@@ -228,9 +378,13 @@ function icon(s) {
   const g = c.getContext('2d'), u = s / 100;
   g.fillStyle = '#1f6f4a'; g.fillRect(0, 0, s, s);          // Vollflächig -> maskable-tauglich
   g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = 4 * u; g.lineCap = g.lineJoin = 'round';
-  g.beginPath(); g.moveTo(30 * u, 32 * u); g.lineTo(70 * u, 32 * u); g.lineTo(50 * u, 56 * u); g.closePath(); g.stroke();
-  g.beginPath(); g.moveTo(50 * u, 56 * u); g.lineTo(50 * u, 72 * u); g.moveTo(38 * u, 72 * u); g.lineTo(62 * u, 72 * u); g.stroke();
-  g.beginPath(); g.arc(66 * u, 30 * u, 7 * u, 0, 7); g.fill();  // Garnitur
+  const line = (...p) => { g.beginPath(); g.moveTo(p[0] * u, p[1] * u); for (let k = 2; k < p.length; k += 2) g.lineTo(p[k] * u, p[k + 1] * u); g.stroke(); };
+  if (KEY.startsWith('c')) {   // Martiniglas mit Olive
+    line(27, 30, 73, 30, 50, 55, 27, 30); line(50, 55, 50, 75); line(38, 75, 62, 75);
+    line(45, 42, 66, 20); g.beginPath(); g.arc(47 * u, 40 * u, 5 * u, 0, 7); g.fill();
+  } else {                     // Highball mit Strohhalm
+    line(33, 32, 39, 80, 61, 80, 67, 32, 33, 32); line(36, 50, 64, 50); line(50, 70, 59, 24, 70, 19);
+  }
   return c.toDataURL('image/png');
 }
 (function () {
