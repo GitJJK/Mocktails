@@ -377,15 +377,28 @@ $('#main').onclick = e => {
 /* ---------- Icon + Manifest (inline, kein Extra-File) ---------- */
 function icon(s) {
   const c = document.createElement('canvas'); c.width = c.height = s;
-  const g = c.getContext('2d'), u = s / 100;
-  g.fillStyle = '#1f6f4a'; g.fillRect(0, 0, s, s);          // Vollflächig -> maskable-tauglich
-  g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = 4 * u; g.lineCap = g.lineJoin = 'round';
-  const line = (...p) => { g.beginPath(); g.moveTo(p[0] * u, p[1] * u); for (let k = 2; k < p.length; k += 2) g.lineTo(p[k] * u, p[k + 1] * u); g.stroke(); };
-  if (KEY.startsWith('c')) {   // Martiniglas mit Olive
-    line(27, 30, 73, 30, 50, 55, 27, 30); line(50, 55, 50, 75); line(38, 75, 62, 75);
-    line(45, 42, 66, 20); g.beginPath(); g.arc(47 * u, 40 * u, 5 * u, 0, 7); g.fill();
-  } else {                     // Highball mit Strohhalm
-    line(33, 32, 39, 80, 61, 80, 67, 32, 33, 32); line(36, 50, 64, 50); line(50, 70, 59, 24, 70, 19);
+  const g = c.getContext('2d'), cocktail = KEY.startsWith('c'), bg = cocktail ? '#662b1f' : '#1c6644';
+  g.fillStyle = bg; g.fillRect(0, 0, s, s);          // Vollflächig -> maskable-tauglich
+  g.scale(s / 100, s / 100);                         // Zeichenraum 100 × 100
+  g.lineCap = g.lineJoin = 'round';
+  const stroke = (d, w = 4, col = '#fff') => { g.lineWidth = w; g.strokeStyle = col; g.stroke(new Path2D(d)); };
+  const fill = (d, col = '#fff') => { g.fillStyle = col; g.fill(new Path2D(d)); };
+  const circle = (x, y, r) => `M${x + r} ${y}A${r} ${r} 0 1 1 ${x - r} ${y}A${r} ${r} 0 1 1 ${x + r} ${y}Z`;
+  if (cocktail) {              // Martiniglas mit Olive
+    stroke('M27 32H73L50 55Z M50 55V76 M36 76H64 M48 43L68 22');
+    fill(circle(47, 44, 5.5));
+  } else {                     // Glas mit aufgesteckter Fruchtscheibe
+    const cx = 66.5, cy = 36;
+    const pt = (r, deg) => `${cx + r * Math.cos(deg * Math.PI / 180)} ${cy + r * Math.sin(deg * Math.PI / 180)}`;
+    stroke('M31 34L36 77H62L66.5 36');
+    fill(circle(cx, cy, 15), bg);
+    stroke(circle(cx, cy, 13.6), 3);
+    for (let i = 0; i < 8; i++) {
+      const a = 96 + 45 * i;   // eine Segmentfuge liegt auf dem Einschnitt
+      fill(`M${pt(2.6, a + 22.5)}L${pt(10.8, a + 6)}A10.8 10.8 0 0 1 ${pt(10.8, a + 39)}Z`);
+    }
+    g.lineCap = 'butt'; stroke(`M${cx} ${cy}L63.9 60`, 8, bg);   // Einschnitt
+    g.lineCap = 'round'; stroke(`M${cx} ${cy}L62 77`);           // Glaswand im Einschnitt
   }
   return c.toDataURL('image/png');
 }
