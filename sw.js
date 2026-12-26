@@ -1,5 +1,5 @@
 // Bei Änderungen an index.html CACHE-Version erhöhen.
-const CACHE = 'mocktails-v2';
+const CACHE = 'mocktails-v3';
 const ASSETS = ['./', './index.html'];
 
 self.addEventListener('install', e => {
